@@ -51,20 +51,26 @@ jobs:
           "$tools/aapt" dump badging "$apk" > out/badging.txt
           "$tools/aapt" dump permissions "$apk" > out/permissions.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > out/manifest.txt
-          grep -Fq "sdkVersion:'33'" out/badging.txt
-          grep -Fq "targetSdkVersion:'36'" out/badging.txt
-          grep -Fq "native-code: 'arm64-v8a'" out/badging.txt
-          grep -Fq 'android.permission.BIND_VOICE_INTERACTION' out/manifest.txt
-          grep -Fq 'io.moonshot.nativeassistant.AssistantSessionService' out/manifest.txt
+          expect() {
+            if ! grep -Fq "$1" "$2"; then
+              printf 'APK verification failed: expected %s in %s\n' "$1" "$2" >&2
+              exit 1
+            fi
+          }
+          expect "sdkVersion:'33'" out/badging.txt
+          expect "targetSdkVersion:'36'" out/badging.txt
+          expect 'android.permission.BIND_VOICE_INTERACTION' out/manifest.txt
+          expect 'io.moonshot.nativeassistant.AssistantSessionService' out/manifest.txt
           if grep -Eq 'android.permission.INTERNET|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE' out/manifest.txt ||
              grep -Fxq 'application-debuggable' out/badging.txt; then
             echo "Unexpected permission or debuggable APK" >&2
             exit 1
           fi
           unzip -Z1 "$apk" > out/apk-files.txt
-          grep -Fxq 'lib/arm64-v8a/libmicrowakeword.so' out/apk-files.txt
-          grep -Fxq 'assets/hey_jarvis.tflite' out/apk-files.txt
-          grep -Fxq 'res/raw/heard_you.wav' out/apk-files.txt
+          "$tools/aapt2" dump resources "$apk" > out/resources.txt
+          expect 'lib/arm64-v8a/libmicrowakeword.so' out/apk-files.txt
+          expect 'assets/hey_jarvis.tflite' out/apk-files.txt
+          expect 'raw/heard_you' out/resources.txt
           (cd out && sha256sum Moonshot-Native-Assistant.apk > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
