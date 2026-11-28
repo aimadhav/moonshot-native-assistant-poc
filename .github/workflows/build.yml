@@ -56,8 +56,11 @@ jobs:
           grep -Fq "native-code: 'arm64-v8a'" out/badging.txt
           grep -Fq 'android.permission.BIND_VOICE_INTERACTION' out/manifest.txt
           grep -Fq 'io.moonshot.nativeassistant.AssistantSessionService' out/manifest.txt
-          ! grep -Eq 'android.permission.INTERNET|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE' out/manifest.txt
-          ! grep -Fxq 'application-debuggable' out/badging.txt
+          if grep -Eq 'android.permission.INTERNET|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE' out/manifest.txt ||
+             grep -Fxq 'application-debuggable' out/badging.txt; then
+            echo "Unexpected permission or debuggable APK" >&2
+            exit 1
+          fi
           unzip -Z1 "$apk" > out/apk-files.txt
           grep -Fxq 'lib/arm64-v8a/libmicrowakeword.so' out/apk-files.txt
           grep -Fxq 'assets/hey_jarvis.tflite' out/apk-files.txt

@@ -18,6 +18,8 @@ Download [the original reviewed model](https://raw.githubusercontent.com/snowmir
 
 Stop listening before switching models or changing thresholds. Settings persist separately for each model. Lower the cutoff to accept less confident detections and test for false wakes. Use Jarvis at 0.97 as the baseline.
 
+Both files use schema 3 and return a single uint8 score. Their int8 input tensors have 40 features per frame, with a three-frame stride for Jarvis and two for Phoenix. The Home Assistant engine reads the stride from the model. Phoenix additionally needs SplitV, which this engine already registers.
+
 ## Architecture
 
 The selected Android VoiceInteractionService owns a microphone foreground service and a partial CPU wake lock while listening. WakeCapture feeds one continuous 16 kHz mono PCM stream into microWakeWord. Upon detection it preserves up to two seconds of pre-roll and follows the same stream through the command, ending after detected speech and roughly 700 milliseconds of silence or after four seconds. The simple amplitude-based silence detector is approximate. AssistantSessionService creates a VoiceInteractionSession with its UI disabled. Once the session is visible to Android and capture completes, ReplyAudio plays the prerecorded WAV; the microphone worker then resets detection. The latest capture is retained in RAM for manual verification.

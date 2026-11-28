@@ -33,9 +33,11 @@ public final class AssistantService extends VoiceInteractionService {
     private short[] pendingClip;
     private short[] lastClip;
     private boolean replying;
+    private boolean shuttingDown;
 
     @Override public void onReady() {
         super.onReady();
+        if (shuttingDown) return;
         active = this;
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST
             | VoiceInteractionSession.SHOW_WITH_SCREENSHOT);
@@ -197,6 +199,7 @@ public final class AssistantService extends VoiceInteractionService {
     }
 
     @Override public void onShutdown() {
+        shuttingDown = true;
         Diagnostics.log("Assistant shutdown");
         disarm();
         if (active == this) active = null;
@@ -204,6 +207,7 @@ public final class AssistantService extends VoiceInteractionService {
     }
 
     @Override public void onDestroy() {
+        shuttingDown = true;
         Diagnostics.log("Assistant destroyed");
         disarm();
         if (active == this) active = null;
