@@ -1,0 +1,9 @@
+.gradle/
+**/build/
+**/.cxx/
+local.properties
+out/
+.ha/
+.model/
+ha-assets.zip
+model-assets.zip

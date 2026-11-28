@@ -1,0 +1,6 @@
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="io.moonshot.nativeassistant.AssistantSessionService"
+    android:recognitionService="io.moonshot.nativeassistant.FrameworkRecognizer"
+    android:settingsActivity="io.moonshot.nativeassistant.SetupActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

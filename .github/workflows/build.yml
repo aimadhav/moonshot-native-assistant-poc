@@ -1,0 +1,70 @@
+name: Build native assistant APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned build dependencies
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'build-tools;37.0.0' 'ndk;29.0.14206865' 'cmake;4.1.2'
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/gradle.zip" \
+            https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
+          (
+            cd "$RUNNER_TEMP"
+            echo '9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14  gradle.zip' | sha256sum -c
+            unzip -q gradle.zip
+          )
+      - name: Test capture buffer and build
+        run: |
+          mkdir -p "$RUNNER_TEMP/test"
+          javac -d "$RUNNER_TEMP/test" \
+            app/src/main/java/io/moonshot/nativeassistant/AudioRing.java tests/AudioRingTest.java
+          java -cp "$RUNNER_TEMP/test" io.moonshot.nativeassistant.AudioRingTest
+          "$RUNNER_TEMP/gradle-9.6.1/bin/gradle" --no-daemon :app:assembleRelease
+      - name: Sign and verify release APK
+        run: |
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="out/Moonshot-Native-Assistant.apk"
+          mkdir -p out
+          keytool -genkeypair -keystore "$RUNNER_TEMP/moonshot-test.p12" -storetype PKCS12 \
+            -storepass android -alias test -keyalg RSA -keysize 2048 -validity 365 \
+            -dname 'CN=Moonshot Assistant test build'
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/moonshot-test.p12" --ks-pass pass:android \
+            --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > out/signature.txt
+          "$tools/aapt" dump badging "$apk" > out/badging.txt
+          "$tools/aapt" dump permissions "$apk" > out/permissions.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > out/manifest.txt
+          grep -Fq "sdkVersion:'33'" out/badging.txt
+          grep -Fq "targetSdkVersion:'36'" out/badging.txt
+          grep -Fq "native-code: 'arm64-v8a'" out/badging.txt
+          grep -Fq 'android.permission.BIND_VOICE_INTERACTION' out/manifest.txt
+          grep -Fq 'io.moonshot.nativeassistant.AssistantSessionService' out/manifest.txt
+          ! grep -Eq 'android.permission.INTERNET|SYSTEM_ALERT_WINDOW|BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE' out/manifest.txt
+          ! grep -Fxq 'application-debuggable' out/badging.txt
+          unzip -Z1 "$apk" > out/apk-files.txt
+          grep -Fxq 'lib/arm64-v8a/libmicrowakeword.so' out/apk-files.txt
+          grep -Fxq 'assets/hey_jarvis.tflite' out/apk-files.txt
+          grep -Fxq 'res/raw/heard_you.wav' out/apk-files.txt
+          (cd out && sha256sum Moonshot-Native-Assistant.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: moonshot-native-assistant
+          path: out/
+          if-no-files-found: error
