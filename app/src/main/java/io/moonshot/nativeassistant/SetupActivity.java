@@ -50,6 +50,10 @@ public final class SetupActivity extends Activity {
         content.setPadding(inset, inset, inset, inset);
         scroll.addView(content);
         setContentView(scroll);
+        if ("io.moonshot.nativeassistant.hardwaretrial".equals(getPackageName())) {
+            configureHardwareTrial(content);
+            return;
+        }
         status = new TextView(this);
         content.addView(status);
         button(content, "Select default assistant", this::requestAssistantRole);
@@ -100,6 +104,23 @@ public final class SetupActivity extends Activity {
         });
     }
 
+    private void configureHardwareTrial(LinearLayout content) {
+        TextView message = new TextView(this);
+        message.setText("Phoenix hardware trial\nUse the temporary wake word while the phone is locked.");
+        content.addView(message);
+        Button stop = new Button(this);
+        stop.setText("Stop hardware listening");
+        stop.setOnClickListener(view -> {
+            sendBroadcast(new Intent("io.moonshot.intent.STOP_HARDWARE_WAKE").setPackage("io.moonshot.dspprobe"));
+            message.setText("Stop requested");
+        });
+        content.addView(stop);
+        Button defaults = new Button(this);
+        defaults.setText("Android default apps");
+        defaults.setOnClickListener(view -> startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)));
+        content.addView(defaults);
+    }
+
     private void button(LinearLayout parent, String label, Runnable action) {
         Button button = new Button(this);
         button.setText(label);
@@ -108,6 +129,7 @@ public final class SetupActivity extends Activity {
     }
 
     private void update() {
+        if (status == null) return;
         AssistantService service = AssistantService.active;
         status.setText((service == null ? "Moonshot is not the default assistant"
             : service.armed() ? "Listening • Stop before changing model"
@@ -206,7 +228,7 @@ public final class SetupActivity extends Activity {
         replay = null;
     }
 
-    @Override protected void onResume() { super.onResume(); refresh.run(); }
+    @Override protected void onResume() { super.onResume(); if (status != null) refresh.run(); }
     @Override protected void onPause() {
         main.removeCallbacks(refresh);
         releaseReplay();

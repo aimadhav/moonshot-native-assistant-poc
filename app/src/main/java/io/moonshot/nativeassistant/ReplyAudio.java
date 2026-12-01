@@ -3,11 +3,16 @@ package io.moonshot.nativeassistant;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
+import java.util.function.Consumer;
 
 final class ReplyAudio {
     private MediaPlayer player;
 
     boolean play(Context context, Runnable complete) {
+        return play(context, success -> complete.run());
+    }
+
+    boolean play(Context context, Consumer<Boolean> complete) {
         try (var file = context.getResources().openRawResourceFd(R.raw.heard_you)) {
             player = new MediaPlayer();
             player.setAudioAttributes(new AudioAttributes.Builder()
@@ -17,11 +22,11 @@ final class ReplyAudio {
             player.setDataSource(file.getFileDescriptor(), file.getStartOffset(), file.getLength());
             player.setOnCompletionListener(current -> {
                 Diagnostics.log("Playback completed" + Diagnostics.screen(context));
-                complete.run();
+                complete.accept(true);
             });
             player.setOnErrorListener((current, what, extra) -> {
                 Diagnostics.log("Playback failed what=" + what + " extra=" + extra);
-                complete.run();
+                complete.accept(false);
                 return true;
             });
             player.setOnPreparedListener(current -> {
@@ -32,7 +37,7 @@ final class ReplyAudio {
                         + Diagnostics.screen(context));
                 } catch (RuntimeException error) {
                     Diagnostics.log("Playback start failed " + error);
-                    complete.run();
+                    complete.accept(false);
                 }
             });
             player.prepareAsync();

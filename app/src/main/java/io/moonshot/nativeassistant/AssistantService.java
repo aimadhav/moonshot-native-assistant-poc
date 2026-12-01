@@ -42,6 +42,7 @@ public final class AssistantService extends VoiceInteractionService {
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST
             | VoiceInteractionSession.SHOW_WITH_SCREENSHOT);
         Diagnostics.log("Default assistant ready" + Diagnostics.screen(this));
+        PhoenixDspAccess.report(this);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
