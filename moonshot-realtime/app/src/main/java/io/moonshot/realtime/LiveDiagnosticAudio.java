@@ -47,6 +47,8 @@ final class LiveDiagnosticAudio implements AutoCloseable {
     private long firstCaptureNs;
     private long connectedNs;
     private long lastVoicedNs;
+    private long lowNs, highNs, voicedReadNs, voicedSupplyNs;
+    private boolean voicedHardware;
     private int lastVoicedFrame = -1;
     private long drainStartNs;
     private long caughtUpNs;
@@ -73,6 +75,16 @@ final class LiveDiagnosticAudio implements AutoCloseable {
     boolean cold() { return simulatedDelayMs == 0; }
     boolean persistent() { return privateCapture == null; }
     long latestEnergyNs() { synchronized (lock) { return lastVoicedNs; } }
+    // Snapshot on the control thread. Only numerical timestamps leave the mic pipeline.
+    String energyTrace() {
+        long low,mid,high,read,supply; boolean hw; int backlog;
+        synchronized(lock){
+            low=lowNs;mid=lastVoicedNs;high=highNs;read=voicedReadNs;supply=voicedSupplyNs;
+            hw=voicedHardware;backlog=captured-sent;
+        }
+        return " rms120="+low+" rms220="+mid+" rms440="+high+" readNs="+read
+                +" supplyNs="+supply+" hardware="+hw+" queuedFrames="+backlog;
+    }
     CompletableFuture<Void> released() { return released; }
     boolean captureFailed() { synchronized (lock) { return !captureError.isEmpty(); } }
     boolean captureStarted() { synchronized (lock) { return captureRequestedNs != 0; } }
@@ -131,7 +143,8 @@ final class LiveDiagnosticAudio implements AutoCloseable {
                     timestamped = false;
                     frameEndNs = now;
                 }
-                boolean speech = isVoiced(frame);
+                long energy = meanSquare(frame);
+                boolean speech = energy >= 220L*220;
                 synchronized (lock) {
                     if (closed) break;
                     if (captured - sent == MAX_FRAMES) throw new IOException("Microphone queue overflow.");
@@ -143,7 +156,10 @@ final class LiveDiagnosticAudio implements AutoCloseable {
                         voiced[index] = speech;
                     }
                     hardwareClockUsed |= timestamped;
+                    if(energy>=120L*120)lowNs=frameEndNs;
+                    if(energy>=440L*440)highNs=frameEndNs;
                     if (speech) {
+                        voicedReadNs=now; voicedSupplyNs=0; voicedHardware=timestamped;
                         lastVoicedNs = frameEndNs;
                         lastVoicedFrame = index;
                     }
@@ -165,13 +181,13 @@ final class LiveDiagnosticAudio implements AutoCloseable {
         }
     }
 
-    private static boolean isVoiced(byte[] frame) {
+    private static long meanSquare(byte[] frame) {
         long squares = 0;
         for (int i = 0; i < BYTES; i += 2) {
             int sample = (short) ((frame[i] & 255) | frame[i + 1] << 8);
             squares += (long) sample * sample;
         }
-        return squares >= (long) 220 * 220 * (BYTES / 2);
+        return squares / (BYTES / 2);
     }
 
     long supply(ByteBuffer target) {
@@ -210,6 +226,7 @@ final class LiveDiagnosticAudio implements AutoCloseable {
                     }
                     int offset = (sent % MAX_FRAMES) * BYTES;
                     target.put(pcm, offset, BYTES);
+                    if(sent==lastVoicedFrame)voicedSupplyNs=System.nanoTime();
                     if (!persistent()) submitted.update(pcm, offset, BYTES);
                     sent++;
                     long interval = caughtUpNs == 0 ? FIVE_X_NS : FRAME_NS;

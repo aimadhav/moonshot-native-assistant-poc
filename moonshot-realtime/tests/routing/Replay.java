@@ -9,6 +9,7 @@ import static io.moonshot.realtime.AppServer.json;
 class RequestJournal {
     void write(String name,JSONObject o){
         if(name.equals("decision")&&o.optString("action").equals("reuse"))emit("reuse",o.optString("reason"));
+        if(name.equals("relay")&&o.optString("event").startsWith("SCHEDULE "))emit("schedule",o.optString("event"));
     }
     static String text(JSONArray a){return a.optJSONObject(0).optString("text");}
     static void emit(String name,String s){
@@ -16,7 +17,7 @@ class RequestJournal {
     }
     void worker(String owner,String id,int v,String route,String model,String text){emit(route,text);}
 }
-class RtpDiagnostic {LiveRelay monitor; RtpDiagnostic live(){return this;}long latestEnergyNs(){return 1;}}
+class RtpDiagnostic {LiveRelay monitor; RtpDiagnostic live(){return this;}long latestEnergyNs(){return 1;}String energyTrace(){return "";}}
 class AppServer {
     int serial;RequestJournal journal=new RequestJournal();
     static JSONObject json(Object... a){JSONObject o=new JSONObject();for(int j=0;j<a.length;j+=2)o.put((String)a[j],a[j+1]);return o;}

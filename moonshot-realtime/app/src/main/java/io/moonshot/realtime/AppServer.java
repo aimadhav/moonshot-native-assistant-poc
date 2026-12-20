@@ -135,6 +135,8 @@ final class AppServer implements AutoCloseable {
                 input.write(message.toString());
                 input.newLine();
                 input.flush();
+                if("turn/start".equals(message.optString("method")))
+                    android.util.Log.i("MoonshotAlexa","TURN_FLUSHED rpc="+message.optInt("id")+" ns="+System.nanoTime());
                 journal.sent(message);
             } catch (IOException error) {
                 close();

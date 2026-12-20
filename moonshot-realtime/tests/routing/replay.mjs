@@ -64,7 +64,26 @@ assert.match(summary[8].proposed[0].text,/Google in December/);
 for(const [j,x] of summary.entries()){
     const r=questions[j], marker=rows.find(z=>z.event==='relay'&&/FALLBACK|ESTIMATE/.test(z.data.event)&&Math.abs(ms(z)-ms(r))<3000);
     const endNs=marker?.data.event.match(/(?:endpointNs|nsEnd)=(\d+)/);
-    if(x.proposed.length&&endNs)x.dispatchAfterEnergyMs=Math.round(x.proposed[0].time-Number(endNs[1])/1e6);
+    if(x.proposed.length&&endNs){
+        const end=Number(endNs[1])/1e6;
+        const dispatch=x.proposed[0].time;
+        const schedules=output.filter(o=>o.type==='schedule'&&o.time<=dispatch&&o.time>dispatch-4000);
+        const delta=ms=>Math.round((ms-end)*10)/10;
+        const scheduled=schedules.at(-1);
+        const source=scheduled?.text.includes('source=rtc')?'rtc':'rpc';
+        const partials=events.filter(([ts,k])=>k===source&&ts<=scheduled?.time&&ts>=scheduled.time-1);
+        const original=rows.filter(z=>z.event==='rpc_flushed'&&z.data.method==='turn/start'&&Math.abs(ms(z)-ms(r))<6500);
+        x.dispatchAfterEnergyMs=Math.round(dispatch-end);
+        x.timelineMsFromEnergy={
+            scheduleAttempts:schedules.map(o=>delta(o.time)),
+            decisiveFragment:partials.at(-1)?.[2],fragmentArrival:partials.length?delta(partials.at(-1)[0]):null,
+            semanticReady:scheduled?delta(scheduled.time):null,
+            scheduled:scheduled?delta(scheduled.time):null,
+            simulatedHold:scheduled?dispatch-scheduled.time:null,
+            simulatedRequest:delta(dispatch),simulatedRpcFlush:null,
+            observedOldAppRpcFlushes:original.map(z=>({rpc:z.data.rpc,ms:delta(z.ns/1e6)}))
+        };
+    }
     x.firstUsefulSentenceOnsetMs=null;
 }
 const at=100000;

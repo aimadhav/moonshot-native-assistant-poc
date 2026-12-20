@@ -71,6 +71,8 @@ final class LiveRelay {
         }
     }
     private LookupIntent previous,current,scheduled;
+    private long scheduledAt;
+    private int scheduleId;
     private boolean answered;
     private LookupIntent route(String text){
         LookupIntent next=LookupIntent.parse(text,previous);
@@ -82,19 +84,22 @@ final class LiveRelay {
     private boolean ended,hasRtc,blocked;
     private long finalAt;
     private String lastFinal="";
-    private final Runnable speculate=()->{
+    private final Runnable speculate=this::startIfReady;
+    private void startIfReady(){
         LookupIntent candidate=scheduled;
         scheduled=null;
         if(closed||automatic||submitted||blocked||ended||!question.isEmpty())return;
         if(candidate==null)return;
+        log("TIMER_FIRED token="+scheduleId+" scheduledNs="+scheduledAt+audio.live().energyTrace());
         current=candidate;
         start(candidate.request(readyText));
-    };
+    }
     private void decision(String action,String reason){
         app.journal.write("decision",json("voiceThread",owner,"thread",worker.isEmpty()?owner:worker,"turn",turn,
             "revision",rev,"action",action,"reason",reason));
     }
     private void resetInput(){
+        if(scheduled!=null)log("TIMER_CANCEL token="+scheduleId+" reason=next_input");
         main.removeCallbacks(speculate);
         scheduled=null;
         if(!question.isEmpty())cancel("next utterance");
@@ -133,15 +138,24 @@ final class LiveRelay {
         if(blocked||current!=null)return;
         LookupIntent candidate=route(text);
         if(scheduled!=null&&scheduled.change(candidate).isEmpty())return;
+        if(scheduled!=null)log("TIMER_CANCEL token="+scheduleId+" reason=intent_changed");
         main.removeCallbacks(speculate);
         scheduled=candidate;
         if(candidate!=null){
+            long readyAt=System.nanoTime();
+            int token=++scheduleId;
             readyText=text;
             decision("ready",candidate.kind+" intent with subject; waiting for trailing qualifiers");
+            scheduledAt=System.nanoTime();
             main.postDelayed(speculate,LookupIntent.HOLD_MS);
+            log("SCHEDULE token="+token+" source="+(rpc?"rpc":"rtc")+" inputNs="+now
+                +" readyNs="+readyAt+" scheduledNs="+scheduledAt+" holdMs="+LookupIntent.HOLD_MS+audio.live().energyTrace());
         }
     }
     private void finishInput(String text){
+        log("INPUT_CONFIRM"+audio.live().energyTrace());
+        if(scheduled!=null)log("TIMER_CANCEL token="+scheduleId+" reason=settled");
+        scheduled=null;
         main.removeCallbacks(speculate);
         ended=true;
         LookupIntent next=route(text);
@@ -179,6 +193,7 @@ final class LiveRelay {
             worker=r.optJSONObject("thread").optString("id");
             app.journal.worker(owner,worker,v,route,r.optString("model",config.optString("model")),text);
             String requestedThread=worker;
+            log("TURN_SUBMIT rev="+v+" route="+route+audio.live().energyTrace());
             app.request("turn/start",json("threadId",worker,"input",new JSONArray().put(json("type","text","text",text,"text_elements",new JSONArray()))))
                 .whenComplete((a,b)->main.post(()->{
                     if(b!=null){if(v==rev&&!closed)failed("turn start failed");return;}
