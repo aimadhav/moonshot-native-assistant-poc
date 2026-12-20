@@ -1,0 +1,32 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Moonshot Cold Alexa Trial" tools:replace="android:label">
+        <activity android:name=".MainActivity" android:exported="false" tools:replace="android:exported">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+        <activity android:name=".DiagnosticActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name="io.moonshot.dspprobe.ProbeService" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/voice_service" />
+        </service>
+        <service android:name="io.moonshot.dspprobe.ProbeSession" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name="io.moonshot.dspprobe.ProbeRecognizer" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter>
+        </service>
+    </application>
+    <instrumentation android:name="io.moonshot.realtime.SearchProbe" android:targetPackage="${applicationId}" />
+    <instrumentation android:name="io.moonshot.realtime.LatencyProbe" android:targetPackage="${applicationId}" />
+    <instrumentation android:name="io.moonshot.dspprobe.ProbeInstrumentation"
+        android:targetPackage="${applicationId}" />
+    <instrumentation android:name="io.moonshot.realtime.RelayProbe" android:targetPackage="${applicationId}" />
+</manifest>

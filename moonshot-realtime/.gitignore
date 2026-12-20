@@ -1,0 +1,17 @@
+.references/
+.tools/
+.gradle/
+**/build/
+local.properties
+evidence/
+__pycache__/
+*.pyc
+*.apk
+*.aab
+*.pcm
+*.wav
+*.jsonl
+*.jks
+*.keystore
+*.bin
+*.so

@@ -1,0 +1,5 @@
+<resources>
+    <bool name="repeat_back">false</bool>
+    <bool name="fast_search">false</bool>
+    <bool name="diagnostic_cold_wake">false</bool>
+</resources>

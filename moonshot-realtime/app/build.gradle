@@ -1,0 +1,95 @@
+plugins { id 'com.android.application' version '8.13.2' }
+
+android {
+    namespace 'io.moonshot.realtime'
+    compileSdk 36
+    buildToolsVersion "36.0.0"
+    defaultConfig {
+        resValue 'bool', 'live_relay', providers.gradleProperty('liveRelay').getOrElse('false').toBoolean().toString()
+        applicationId 'io.moonshot.realtime'
+        minSdk 33
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        debug { debuggable false }
+        rtpDiagnostic {
+            initWith debug
+            applicationIdSuffix '.rtpdiagnostic'
+            versionNameSuffix '-rtp-diagnostic'
+            matchingFallbacks = ['debug']
+        }
+        alexaTrial {
+            initWith debug
+            versionNameSuffix '-alexa-trial'
+            matchingFallbacks = ['debug']
+        }
+        alexaColdTrial {
+            initWith rtpDiagnostic
+            versionNameSuffix '-alexa-cold-trial'
+            resValue 'bool', 'diagnostic_cold_wake', 'true'
+            resValue 'bool', 'repeat_back', providers.gradleProperty('repeatBack').getOrElse('false').toBoolean().toString()
+            resValue 'bool', 'fast_search', providers.gradleProperty('fastSearch').getOrElse('false').toBoolean().toString()
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('embedded-runtime'))
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('runtime-assets'))
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += '**/libcodex_app_server.so'
+        }
+    }
+}
+
+def alexaSources = providers.gradleProperty('alexaSourcesDir')
+if (alexaSources.isPresent()) {
+    def staged = file(alexaSources.get())
+    ['alexaTrial', 'alexaColdTrial'].each { variant ->
+        android.sourceSets[variant].java.srcDir(new File(staged, 'java'))
+        android.sourceSets[variant].res.srcDir(new File(staged, 'res'))
+        android.sourceSets[variant].assets.srcDir(new File(staged, 'assets'))
+        dependencies.add("${variant}CompileOnly", files(new File(staged, 'framework-stubs.jar')))
+    }
+}
+android.sourceSets.alexaColdTrial.java.srcDir('src/rtpDiagnostic/java')
+if (providers.gradleProperty('relayLab').isPresent()) {
+    android.sourceSets.alexaColdTrial.assets.srcDir('../.tools/relay-fixtures')
+    android.sourceSets.alexaColdTrial.java.srcDir('src/relayLab/java')
+    android.sourceSets.alexaColdTrial.manifest.srcFile('src/relayLab/AndroidManifest.xml')
+}
+tasks.matching { it.name in ['preAlexaTrialBuild', 'preAlexaColdTrialBuild'] }.configureEach {
+    doFirst {
+        if (!alexaSources.isPresent()) throw new GradleException('Build through Build-AlexaTrial.ps1.')
+    }
+}
+
+dependencies {
+    implementation 'io.github.webrtc-sdk:android-prefixed-stripped:150.7871.09'
+}
+
+def runtime = providers.gradleProperty('codexRuntimeDir')
+def stageRuntime = tasks.register('stageRuntime', Sync) {
+    into layout.buildDirectory.dir('embedded-runtime/arm64-v8a')
+    from(runtime.map { file(it) }) {
+        include 'libcodex_app_server.so', 'libc++_shared.so'
+    }
+    doFirst {
+        if (!runtime.isPresent() || !new File(file(runtime.get()), 'libcodex_app_server.so').isFile()) {
+            throw new GradleException('Supply -PcodexRuntimeDir with the staged ARM64 App Server.')
+        }
+    }
+}
+def stageLicenses = tasks.register('stageLicenses', Sync) {
+    from(runtime.map { new File(file(it), 'licenses') })
+    into layout.buildDirectory.dir('runtime-assets/codex-licenses')
+}
+tasks.named('preBuild') { dependsOn stageRuntime, stageLicenses }
+
+
