@@ -56,72 +56,114 @@ final class LiveRelay {
         }
         if(type.equals("delegation.created")){
             log("DELEGATION");
+            if(!ended&&!automatic&&current==null){
+                main.removeCallbacks(speculate);
+                scheduled=null;blocked=true;
+                decision("leave to voice","handoff arrived before speculative dispatch");
+            }
+            // A handoff can precede the final transcript. Do not treat a model
+            // paraphrase as a user correction or use it to start a new lookup.
+            String handoff=item==null?"":RequestJournal.text(item.optJSONArray("content"));
+            if(!ended&&!automatic&&current!=null&&!blocked&&!handoff.isBlank()
+                    &&LookupIntent.norm(handoff).equals(LookupIntent.norm(hasRtc?rtc:side))){
+                input(handoff,true,false);
+            }
         }
     }
-    static String norm(String s){return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}\\p{M}]+"," ").trim();}
-    static boolean lookup(String q){
-        return q.matches(".*\\b(search|look up|latest|today|yesterday|current|live|weather|forecast|news|score|cricket|stock price|web|internet|revenue)\\b.*");
+    private LookupIntent previous,current,scheduled;
+    private boolean answered;
+    private LookupIntent route(String text){
+        LookupIntent next=LookupIntent.parse(text,previous);
+        if(answered&&previous!=null&&previous.change(next).isEmpty()
+                &&!LookupIntent.norm(text).matches(".*\\b(refresh|recheck|check again|search again|updated)\\b.*"))return null;
+        return next;
     }
+    private String readyText;
+    private boolean ended,hasRtc,blocked;
+    private long finalAt;
+    private String lastFinal="";
+    private final Runnable speculate=()->{
+        LookupIntent candidate=scheduled;
+        scheduled=null;
+        if(closed||automatic||submitted||blocked||ended||!question.isEmpty())return;
+        if(candidate==null)return;
+        current=candidate;
+        start(candidate.request(readyText));
+    };
     private void decision(String action,String reason){
         app.journal.write("decision",json("voiceThread",owner,"thread",worker.isEmpty()?owner:worker,"turn",turn,
             "revision",rev,"action",action,"reason",reason));
     }
-    private final Runnable confirm=this::confirmQuery;
-    private void confirmQuery(){
-        if(closed||settled||submitted||automatic)return;
-        String text=rtc.length()>=side.length()?rtc:side;
-        if(!lookup(norm(text))){decision("skip","no lookup keyword at confirmation");return;}
-        speech=audio.live().latestEnergyNs();
-        if(speech>0&&System.nanoTime()-speech<550000000L){decision("defer","microphone still active");retry();return;}
-        decision("settle","quiet period elapsed");settle(text);
+    private void resetInput(){
+        main.removeCallbacks(speculate);
+        scheduled=null;
+        if(!question.isEmpty())cancel("next utterance");
+        rtc=side="";settled=submitted=blocked=ended=hasRtc=false;edits=0;inject=0;current=null;
     }
-    void retry(){main.removeCallbacks(confirm);main.postDelayed(confirm,750);}
     void input(String part,boolean done,boolean rpc){
-        if(closed||part.isBlank())return;
-        if(automatic){decision("skip","automatic worker owns this turn");return;}
+        if(closed||part.isEmpty())return;
         long now=System.nanoTime();
-        String text=part;
-        if(!done){
-            if(submitted||now-changed>6000000000L){
-                rtc=side="";settled=submitted=false;edits=0;inject=0;
-                if(!question.isEmpty())cancel(now-changed>6000000000L?"transcript gap over six seconds":"new input after submission");
-            }
-            changed=now;
-            if(rpc)text=side+=part;else text=rtc+=part;
-        }else if(submitted||settled){decision("ignore final",submitted?"already submitted":"already settled");return;}
-        String q=norm(text);
-        if(SleepCommand.matches(text)||q.matches("(please )?cancel (the )?(search|task)")){
-            main.removeCallbacks(confirm);cancel("sleep or cancel command");rtc=side="";return;
+        if(done){
+            String n=LookupIntent.norm(part);
+            if(n.isEmpty()||(n.equals(lastFinal)&&now-finalAt<3000000000L))return;
+            lastFinal=n;finalAt=now;
+            if(ended)resetInput();
+            finishInput(part);
+            return;
         }
-        if(!lookup(q)){decision("no speculative route","no lookup keyword");return;}
-        if(done){decision("settle",rpc?"App Server final":"WebRTC final");main.removeCallbacks(confirm);settle(text);return;}
-        if(settled){settled=false;}
-        if(question.isEmpty()&&q.length()>=32&&q.split(" ").length>=7){
-            decision("schedule speculation","lookup keyword with at least seven words and 32 characters");
-            long stamp=changed;
-            main.postDelayed(()->{
-                if(!closed&&!automatic&&!settled&&!submitted&&question.isEmpty()&&changed==stamp)start(rtc.length()>=side.length()?rtc:side);
-                else if(!closed)decision("skip scheduled start","new fragment or another route already owns request");
-            },250);
-        }else decision("wait",question.isEmpty()?"short partial":"request already in progress");
-        retry();
+        if(automatic)return;
+        if(ended||submitted||now-changed>6000000000L){
+            if(part.isBlank())return;
+            resetInput();
+        }
+        changed=now;
+        if(rpc){
+            side+=part;
+            if(hasRtc)return;
+        }else{
+            hasRtc=true;rtc+=part;
+        }
+        String text=hasRtc?rtc:side;
+        if(part.isBlank())return; // keep standalone separators in the accumulator
+        if(LookupIntent.stop(text)){
+            main.removeCallbacks(speculate);scheduled=null;
+            if(!blocked)cancel("voice stop or cancel");
+            blocked=true;return;
+        }
+        if(blocked||current!=null)return;
+        LookupIntent candidate=route(text);
+        if(scheduled!=null&&scheduled.change(candidate).isEmpty())return;
+        main.removeCallbacks(speculate);
+        scheduled=candidate;
+        if(candidate!=null){
+            readyText=text;
+            decision("ready",candidate.kind+" intent with subject; waiting for trailing qualifiers");
+            main.postDelayed(speculate,LookupIntent.HOLD_MS);
+        }
     }
-    void settle(String text){
-        if(submitted||closed)return;
+    private void finishInput(String text){
+        main.removeCallbacks(speculate);
+        ended=true;
+        LookupIntent next=route(text);
+        if(next!=null||LookupIntent.parse(text,previous)==null){
+            previous=next;answered=false;
+        }
+        if(automatic||submitted||blocked||next==null){
+            if(!automatic&&!submitted&&!question.isEmpty())cancel("final intent unsupported or cancelled");
+            decision("leave to voice",automatic?"FastSearch owns the turn":"unresolved, direct or cancelled");
+            return;
+        }
         speech=audio.live().latestEnergyNs();
         log("QUESTION_END_ESTIMATE nsEnd="+speech);
         app.journal.write("settled_question",json("voiceThread",owner,"revision",rev,"text",text));
-        String q=norm(text);
-        if(!question.isEmpty()&&!q.equals(norm(question))&&edits==0){
-            String old=norm(question);
-            if(!q.startsWith(old+" ")||q.substring(old.length()).trim().matches(".*\\b(actually|instead|not|except|yesterday|today|tomorrow|last|from|in|on|between|versus|vs|\\d+)\\b.*")||
-                    q.length()-old.length()>22){
-                edits++;cancel(!q.startsWith(old+" ")?"changed transcript prefix":q.length()-old.length()>22?"extension over 22 characters":"new qualifier, correction or number");
-            }
+        if(current!=null){
+            String reason=current.change(next);
+            if(!reason.isEmpty()){
+                edits++;cancel(reason);
+            }else decision("reuse","same intent, subject, period and scope");
         }
-        settled=true;
-        if(question.isEmpty())start(text);
-        else decision("reuse",q.equals(norm(question))?"normalized request unchanged":edits>0?"revision limit reached":"short extension without qualifier");
+        settled=true;current=next;
+        if(question.isEmpty())start(next.request(text));
         deliver();
     }
     void start(String text){
@@ -136,11 +178,13 @@ final class LiveRelay {
             if(e!=null||r.optJSONObject("thread")==null){failed("thread start failed");return;}
             worker=r.optJSONObject("thread").optString("id");
             app.journal.worker(owner,worker,v,route,r.optString("model",config.optString("model")),text);
+            String requestedThread=worker;
             app.request("turn/start",json("threadId",worker,"input",new JSONArray().put(json("type","text","text",text,"text_elements",new JSONArray()))))
                 .whenComplete((a,b)->main.post(()->{
                     if(b!=null){if(v==rev&&!closed)failed("turn start failed");return;}
                     JSONObject t=a.optJSONObject("turn");
                     if(t!=null&&v==rev)turn=t.optString("id");
+                    else if(t!=null&&!closed)app.request("turn/interrupt",json("threadId",requestedThread,"turnId",t.optString("id")));
                 }));
         }));
         main.postDelayed(()->{if(!closed&&v==rev&&!submitted)failed("32 second timeout");},32000);
@@ -152,16 +196,19 @@ final class LiveRelay {
         JSONObject t=p.optJSONObject("turn"),item=p.optJSONObject("item");
         if(owner.equals(id)){
             if(m.equals("turn/started")&&t!=null){
-                if(!question.isEmpty()&&!submitted&&!worker.isEmpty()&&!turn.isEmpty()){
+                if(!question.isEmpty()&&settled&&!submitted&&!worker.isEmpty()&&!turn.isEmpty()){
                     decision("interrupt automatic","independent worker has active turn");log("DUPLICATE_INTERRUPT");
                     app.request("turn/interrupt",json("threadId",id,"turnId",t.optString("id")));
                 }else{
-                    main.removeCallbacks(confirm);
+                    main.removeCallbacks(speculate);
                     cancel("automatic fallback without active independent turn");automatic=true;rtc=side="";speech=audio.live().latestEnergyNs();
                     log("FASTSEARCH_FALLBACK endpointNs="+speech);
                 }
             }
-            if(m.equals("turn/completed")&&automatic){automatic=false;submitted=true;}
+            if(m.equals("turn/completed")&&automatic){
+                automatic=false;submitted=true;
+                answered=t!=null&&"completed".equals(t.optString("status"));
+            }
             if("user".equals(p.optString("role"))){
                 if(m.equals("thread/realtime/transcript/delta"))input(p.optString("delta"),false,true);
                 if(m.equals("thread/realtime/transcript/done"))input(p.optString("text"),true,true);
@@ -199,8 +246,13 @@ final class LiveRelay {
     void deliver(){
         if(!settled||submitted||answer.isEmpty()||closed)return;
         submitted=true;heard=false;inject=System.nanoTime();log("SPEECH_REQUEST endpointNs="+speech);
+        int version=rev;
+        boolean sourced=!urls.isEmpty()&&!answer.startsWith("I couldn't verify");
         app.request("thread/realtime/appendSpeech",json("threadId",owner,"text",answer))
-           .whenComplete((r,e)->log(e==null?"SPEECH_ACCEPTED":"SPEECH_FAILED"));
+           .whenComplete((r,e)->main.post(()->{
+               if(!closed&&version==rev)answered=e==null&&sourced;
+               log(e==null?"SPEECH_ACCEPTED":"SPEECH_FAILED");
+           }));
     }
     void cancel(String reason){
         decision("release",reason);
@@ -210,5 +262,5 @@ final class LiveRelay {
         if(!turn.isEmpty()&&!submitted)app.request("turn/interrupt",json("threadId",worker,"turnId",turn));
         worker=turn=question=answer=line="";urls.clear();
     }
-    void close(){closed=true;audio.monitor=null;main.removeCallbacks(confirm);cancel("call closed");}
+    void close(){closed=true;audio.monitor=null;main.removeCallbacks(speculate);cancel("call closed");}
 }
