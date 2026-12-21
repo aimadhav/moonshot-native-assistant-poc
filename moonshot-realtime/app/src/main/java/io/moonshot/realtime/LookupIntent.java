@@ -86,6 +86,12 @@ final class LookupIntent {
             String format=parts(Pattern.compile("\\b(?:test|odi|t20|t20i|cricket|world cup|series|ipl)\\b"),q);
             if(!format.isEmpty()&&q.matches(".*\\b(?:results?|scores?|won|winning|winner)\\b.*")){
                 String metric=q.matches(".*\\bscores?\\b.*")?"score":"result";
+                // Present-tense score lookups already ask for the current score.
+                // Never infer this for past results or override an explicit date.
+                if(date.isEmpty() && metric.equals("score")
+                        && q.matches(".*\\bwhat (?:is|s) (?:the )?(?:current |live )?score of .+")
+                        && !q.matches(".*\\b(?:previous|last|past|earlier|former|first|second|third|final|old|was|were|ended|won|ago|next|upcoming)\\b.*"))
+                    date="right now";
                 return new LookupIntent("series",region.replace(", "," vs ")+" ("+format+")",date,metric+" "+detail,"");
             }
         }
