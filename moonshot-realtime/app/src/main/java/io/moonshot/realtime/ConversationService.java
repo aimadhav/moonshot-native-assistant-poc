@@ -481,83 +481,93 @@ public final class ConversationService extends Service {
             + "emit a visible commentary message starting with [FINAL] followed by one short, complete, sourced "
             + "sentence before any further search. Only search again for missing evidence. "
             + "Start the final answer with [FINAL]. Add only missing facts or corrections. "
-            + "If evidence is insufficient say so. Never guess. For an initialization request output only a period without tools.";
+            + "If evidence is insufficient say so. Never guess. For initialization only, return exactly [COMMENTARY] . without tools.";
     private static final String LIVE_A =
             "Answer self-contained questions directly. For current or external information delegate once, "
             + "including only the task and relevant context. Resolve references and preserve qualifiers. "
             + "A brief natural acknowledgement is fine. Speak the first supported fact promptly, even while "
-            + "research continues. Treat [FINAL] as a silent marker. Add new facts without repeating or "
+            + "research continues. Ignore initialization and empty commentary. Never greet or speak a startup status. Treat [FINAL] as a silent marker. Add new facts without repeating or "
             + "interrupting yourself. Attribute sources, note uncertainty and correct errors. "
             + "Do not delegate results or local sleep and cancel commands.";
 
-    // Native handoffs can forward standalone messages. Never attach realtime
-    // to this ephemeral thread, even if a delegation arrives during startup.
+    // Only one thread/start. The voice owner is also the native delegation target.
+    // Keep the input cursor at zero until the init turn retires. AudioRecord
+    // continues capturing and WebRTC signaling proceeds independently.
     private final class ParallelWarmup {
-        final AppServer server = runtime;
-        final String owner = thread;
-        final long session = generation;
-        String worker = "", turn = "";
-        boolean done;
+        final AppServer server=runtime;
+        final String owner=thread;
+        final long session=generation;
+        String turn="";
+        boolean done, connected, released, cancelling;
 
-        void start(JSONObject configuration) {
-            wakeTiming("LUNA_INIT_START");
-            server.journal.write("warm_start", json("thread",owner,"configuration","A-parallel"));
-            server.request("thread/start", configuration).whenComplete((result,error) -> main.post(() -> {
-                JSONObject created = error == null && result != null ? result.optJSONObject("thread") : null;
-                worker = created == null ? "" : created.optString("id");
-                if (worker.isEmpty() || worker.equals(owner)) { finish("unavailable"); return; }
-                if (done) { unsubscribe(); return; }
-                if (!current()) { finish("closed"); return; }
-                server.journal.write("warm_thread",json("thread",worker,"voiceThread",owner));
-                server.request("turn/start",json("threadId",worker,"input",new JSONArray().put(
-                        json("type","text","text","Initialization only. Output a single period. No tools.",
-                                "text_elements",new JSONArray()))))
-                        .whenComplete((v,e) -> main.post(() -> {
-                            if (e!=null) { finish("rejected"); return; }
-                            JSONObject t=v==null?null:v.optJSONObject("turn");
-                            if(t!=null && turn.isEmpty()) {
-                                turn=t.optString("id");
-                                if(done) interrupt();
-                            }
-                        }));
-            }));
-            main.postDelayed(() -> finish("timeout"), 10000);
-        }
         boolean current() {
             return !disposed && warmup==this && session==generation && runtime==server && owner.equals(thread);
         }
-        void observe(String method, JSONObject value) {
-            if (done || worker.isEmpty() || !worker.equals(value.optString("threadId"))) return;
+        void start() {
+            wakeTiming("LUNA_INIT_START");
+            trace("init_request",owner,"");
+            server.request("turn/start",json("threadId",owner,"input",new JSONArray().put(
+                    json("type","text","text","Initialization only. Output exactly [COMMENTARY] . without tools.",
+                            "text_elements",new JSONArray()))))
+                    .whenComplete((v,e)->main.post(()->{
+                        if(!current() || done)return;
+                        if(e instanceof AppServer.RequestRejected){ finish("rejected"); return; }
+                        JSONObject t=v==null?null:v.optJSONObject("turn");
+                        if(t!=null && turn.isEmpty())turn=t.optString("id");
+                    }));
+            main.postDelayed(()->{
+                if(!current() || done)return;
+                // Never interrupt a delegation. Only cancel the recorded init turn.
+                cancelling=true;
+                interrupt();
+                main.postDelayed(()->{
+                    if(current() && !done)fail("Luna initialization did not close. Please retry.");
+                },3000);
+            },10000);
+        }
+        void trace(String stage,String id,String tid) {
+            server.journal.write("native_identity",json("stage",stage,"thread",id,
+                    "owner",owner,"turn",tid,"matches",id.equals(owner)));
+            android.util.Log.i("MoonshotAlexa","NATIVE_ID "+stage+" thread="+id+" turn="+tid+" same="+id.equals(owner));
+        }
+        void observe(String method,JSONObject value) {
+            if(!current())return;
+            String id=value.optString("threadId");
             JSONObject t=value.optJSONObject("turn");
-            if(t!=null && method.equals("turn/started")) turn=t.optString("id");
-            if(t!=null && method.equals("turn/completed")) {
-                turn=t.optString("id");
-                finish(t.optString("status","unknown"));
-            }
+            String tid=t==null?value.optString("turnId"):t.optString("id");
             JSONObject item=value.optJSONObject("item");
+            if(method.equals("turn/started"))trace(done?"worker_start":"init_start",id,tid);
             if(method.equals("item/started") && item!=null && "webSearch".equals(item.optString("type")))
-                finish("unexpected_search");
+                trace("search",id,tid);
+            if(!owner.equals(id))return;
+            if(method.equals("thread/realtime/started"))trace("voice_started",id,"");
+            if(method.equals("thread/realtime/itemAdded") && item!=null && "handoff_request".equals(item.optString("type")))
+                trace("handoff",id,tid);
+            if(method.equals("turn/completed"))trace(done?"worker_end":"init_end",id,tid);
+            if(done || t==null || tid.isEmpty())return;
+            if(method.equals("turn/started") && turn.isEmpty()){
+                turn=tid;
+                if(cancelling)interrupt();
+            }
+            if(method.equals("turn/completed") && tid.equals(turn))finish(t.optString("status","unknown"));
         }
         void interrupt() {
-            if (runtime==server && !worker.isEmpty() && !worker.equals(owner) && !turn.isEmpty())
-                server.request("turn/interrupt",json("threadId",worker,"turnId",turn));
-        }
-        void unsubscribe() {
-            if (runtime==server && !worker.isEmpty() && !worker.equals(owner))
-                server.request("thread/unsubscribe",json("threadId",worker));
+            if(!done && !turn.isEmpty() && runtime==server)
+                server.request("turn/interrupt",json("threadId",owner,"turnId",turn));
         }
         void finish(String status) {
-            if(done)return;
             done=true;
-            boolean ok="completed".equals(status);
-            if(!ok)interrupt();
-            if(current()){
-                if(ok)initializedNs=System.nanoTime();
-                wakeTiming(ok?"LUNA_INIT_READY":"LUNA_INIT_SKIPPED");
-                server.journal.write("warm_end",json("thread",worker,"voiceThread",owner,"status",status,
-                        "completedNs",System.nanoTime()));
-            }
-            unsubscribe();
+            if("completed".equals(status))initializedNs=System.nanoTime();
+            wakeTiming(initializedNs!=0?"LUNA_INIT_READY":"LUNA_INIT_SKIPPED");
+            server.journal.write("warm_end",json("thread",owner,"turn",turn,"status",status,
+                    "completedNs",System.nanoTime()));
+            releaseIfReady();
+        }
+        void releaseIfReady(){
+            if(!current() || !connected || !done || released || diagnostic==null)return;
+            released=true;
+            trace("audio_release",owner,turn);
+            diagnostic.arm();
         }
     }
 
@@ -570,7 +580,6 @@ public final class ConversationService extends Service {
             if (nativeA) try { configuration.put("developerInstructions", LUNA_A); }
             catch (JSONException e) { throw new IllegalStateException(e); }
         }
-        final JSONObject selected = configuration;
         runtime.request("thread/start", configuration)
                 .whenComplete((value, error) -> main.post(() -> {
                     if (id != generation || disposed) return;
@@ -585,11 +594,11 @@ public final class ConversationService extends Service {
                     wakeTiming("THREAD_READY");
 
                     if (call == null) preparePeer(id);
-                    sendOfferWhenReady(id);
                     if (nativeA && id==generation && !disposed) {
                         warmup=new ParallelWarmup();
-                        warmup.start(selected);
+                        warmup.start();
                     }
+                    sendOfferWhenReady(id);
                 }));
     }
 
@@ -666,6 +675,8 @@ public final class ConversationService extends Service {
         if (fastSearch() && webSearchActive()) sessionAudio.measure(journal, auditThread);
         call.journalEvents=e->{
             journal.rtc(auditThread,e);
+            if ("delegation.created".equals(e.optString("type")))
+                android.util.Log.i("MoonshotAlexa","DELEGATION_SESSION thread="+auditThread);
             if ("delegation.created".equals(e.optString("type")) && sessionAudio != null && sessionAudio.live()!=null)
                 journal.write("speech_estimate",json("thread",auditThread,"lastEnergyNs",sessionAudio.live().latestEnergyNs(),
                         "trace",sessionAudio.live().energyTrace()));
@@ -750,7 +761,10 @@ public final class ConversationService extends Service {
                 reachedLive = true;
                 if (diagnostic != null && diagnostic.live() != null) {
                     diagnostic.live().connected();
-                    if (repeatBack()) diagnostic.armEcho();
+                    if (warmup!=null) {
+                        warmup.connected=true;
+                        warmup.releaseIfReady();
+                    } else if (repeatBack()) diagnostic.armEcho();
                     else diagnostic.arm();
                     call.diagnosticStats(true, () -> {});
                     if (!diagnostic.persistent()) checkDiagnostic(id, SystemClock.elapsedRealtime() + 65_000);
@@ -889,7 +903,7 @@ public final class ConversationService extends Service {
     }
 
     private void releaseCall() {
-        if(warmup!=null) { warmup.finish("closed"); warmup=null; }
+        if(warmup!=null) { warmup.interrupt(); warmup=null; }
         nativeA = false;
         if(liveRelay!=null){liveRelay.close();liveRelay=null;}
         resetSleep();
@@ -927,7 +941,11 @@ public final class ConversationService extends Service {
             else publish("ChatGPT sign-in did not complete.");
             return;
         }
-        if(warmup!=null)warmup.observe(method,value);
+        if(warmup!=null){
+            boolean init=!warmup.done;
+            warmup.observe(method,value);
+            if(init && (method.startsWith("turn/") || method.startsWith("item/")))return;
+        }
         if(liveRelay!=null)liveRelay.event(method,value);
         if (thread == null || !thread.equals(value.optString("threadId"))) return;
         if (webSearchActive()) trackWorker(method, value);
@@ -979,7 +997,7 @@ public final class ConversationService extends Service {
         if ("turn/started".equals(method) && turn != null) {
             activeTurn = turn.optString("id");
             runtime.journal.write("worker_started",json("thread",thread,"turn",activeTurn,
-                    "configuration",nativeA?"A-parallel":both()?"legacy":"baseline",
+                    "configuration",nativeA?"A-shared":both()?"legacy":"baseline",
                     "warmAgeMs",initializedNs==0?-1:(System.nanoTime()-initializedNs)/1000000));
             wakeTiming("WORKER_STARTED");
         } else if ("turn/completed".equals(method) && turn != null) {
