@@ -56,7 +56,11 @@ final class RequestJournal {
                 if(fields==null||dir==null)return;
                 String thread=fields.optString("thread",fields.optString("voiceThread"));
                 JSONObject meta=threads.get(thread);
-                if(meta!=null)fields.put("threadInfo",meta);
+                if(meta!=null){
+                    // Attach metadata only to a writer-owned copy. The caller may still read its object.
+                    fields=new JSONObject(fields.toString());
+                    fields.put("threadInfo",meta);
+                }
                 File f=file(dir,0);
                 if(f.length()>8388608)Files.move(f.toPath(),file(dir,1).toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 String line=json("utc",Instant.ofEpochMilli(wall).toString(),"ns",ns,"runtime",session,

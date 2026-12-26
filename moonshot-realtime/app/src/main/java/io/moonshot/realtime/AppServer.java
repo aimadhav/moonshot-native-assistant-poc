@@ -104,8 +104,9 @@ final class AppServer implements AutoCloseable {
                                     "requestId",timingId(f,"request_id").isEmpty()?timingId(payload,"request_id"):timingId(f,"request_id"),
                                     "responseId",timingId(payload,"response_id"),
                                     "previousResponseId",timingId(f,"previous_response_id"));
+                                String snapshot=socket.toString();
+                                timing.accept("SOCKET_IDS "+snapshot);
                                 journal.write("socket_timing",socket);
-                                timing.accept("SOCKET_IDS "+socket);
                                 JSONObject metrics=payload==null?null:payload.optJSONObject("timing_metrics");
                                 if (metrics!=null) {
                                     JSONObject safe=new JSONObject();
@@ -121,7 +122,7 @@ final class AppServer implements AutoCloseable {
                                 journal.write("runtime_network",json("event",marker));
                                 timing.accept(marker);
                             }
-                        } catch (JSONException ignored) {}
+                        } catch (JSONException | RuntimeException ignored) {}
                     }
                 }
             } catch (IOException ignored) {}
@@ -230,7 +231,3 @@ final class AppServer implements AutoCloseable {
         pending.values().forEach(future -> future.completeExceptionally(new IOException("App Server stopped")));
     }
 }
-
-
-
-
