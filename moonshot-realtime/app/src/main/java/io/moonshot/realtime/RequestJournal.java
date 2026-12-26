@@ -98,7 +98,7 @@ final class RequestJournal {
                 "turn",p.optString("turnId",p.optString("expectedTurnId")),"requestedModel",p.optString("model"),
                 "requestedEffort",effort,"layer","Moonshot to App Server","fullUpstreamRequest","unobservable");
             for(String k:new String[]{"developerInstructions","baseInstructions","prompt","realtimeStartInstructions","includeStartupContext",
-                    "clientManagedHandoffs","delegationAckFiller","voice","sandbox","approvalPolicy","ephemeral"})
+                    "clientManagedHandoffs","codexResponseHandoffMode","delegationAckFiller","voice","sandbox","approvalPolicy","ephemeral"})
                 if(p.has(k))data.put(k,p.opt(k));
             if(p.has("input"))data.put("text",text(p.optJSONArray("input")));
             if(p.has("text"))data.put("text",p.optString("text"));
@@ -151,6 +151,17 @@ final class RequestJournal {
         });
     }
     void event(String m,JSONObject p){
+        if (m.equals("thread/tokenUsage/updated")) {
+            emit("token_usage",()->{
+                JSONObject usage=p.optJSONObject("tokenUsage");
+                JSONObject last=usage==null?null:usage.optJSONObject("last");
+                if(last==null)return null;
+                long input=last.optLong("inputTokens",-1), cached=last.optLong("cachedInputTokens",-1);
+                return json("thread",p.optString("threadId"),"turn",p.optString("turnId"),
+                        "input",input,"cached",cached,"uncached",cached>=0&&input>=cached?input-cached:-1);
+            });
+            return;
+        }
         if(!m.matches("thread/realtime/(transcript/(delta|done)|item/completed)|turn/(started|completed)|item/(started|completed|agentMessage/delta)"))return;
         emit(m,()->{
             JSONObject t=p.optJSONObject("turn"),i=p.optJSONObject("item");

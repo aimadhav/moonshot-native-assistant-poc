@@ -100,7 +100,11 @@ final class AppServer implements AutoCloseable {
                                 }
                             }
                             else if (op.matches("responses_websocket[.](connect|stream_request)|startup_prewarm([.]resolve)?")
-                                    && f.optString("message").matches("new|close")) timing.accept(op+" "+f.optString("message"));
+                                    && f.optString("message").matches("new|close")) {
+                                String marker=op+" "+f.optString("message");
+                                journal.write("runtime_network",json("event",marker));
+                                timing.accept(marker);
+                            }
                         } catch (JSONException ignored) {}
                     }
                 }

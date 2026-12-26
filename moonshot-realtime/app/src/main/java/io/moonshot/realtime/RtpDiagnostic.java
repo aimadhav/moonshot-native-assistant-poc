@@ -36,6 +36,31 @@ final class RtpDiagnostic {
     }
     volatile Replay replay;
     volatile LiveRelay monitor;
+    private RequestJournal timingJournal;
+    private String timingThread;
+    private long segmentStart, segmentLast;
+    synchronized void measure(RequestJournal log,String owner) {
+        timingJournal=log;
+        timingThread=owner;
+    }
+    private void endSegment() {
+        if(segmentStart==0)return;
+        timingJournal.write("decoded_activity",AppServer.json("thread",timingThread,
+                "firstNs",segmentStart,"lastNs",segmentLast));
+        segmentStart=0;
+    }
+    private void measureOutput(byte[] pcm) {
+        long now=System.nanoTime();
+        if(segmentStart!=0 && now-segmentLast>180000000L)endSegment();
+        int count=0;
+        for(int i=0;i+1<pcm.length;i+=2) {
+            if(Math.abs((int)(short)((pcm[i]&255)|(pcm[i+1]<<8)))>=512 && ++count==8) {
+                if(segmentStart==0)segmentStart=now;
+                segmentLast=now;
+                break;
+            }
+        }
+    }
     private int leadFrames;
     private int leadSent;
     private volatile boolean closed;
@@ -168,6 +193,7 @@ final class RtpDiagnostic {
     }
 
     synchronized void playback(byte[] pcm, int rate, int channels) {
+        if(timingJournal!=null && !closed)measureOutput(pcm);
         LiveRelay timer=monitor;
         if(timer!=null)timer.playback(pcm);
         if (replay != null && !closed) { replay.decoded(pcm, rate, channels, System.nanoTime()); return; }
@@ -255,6 +281,7 @@ final class RtpDiagnostic {
     }
 
     void closeFeed() {
+        synchronized(this){endSegment();timingJournal=null;}
         closed = true;
         if (live != null) live.close();
     }

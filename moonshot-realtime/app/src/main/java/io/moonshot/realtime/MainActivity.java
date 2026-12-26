@@ -80,6 +80,23 @@ public class MainActivity extends Activity {
             });
             stopListening.setEnabled(true);
         }
+        if (getResources().getBoolean(R.bool.fast_search) && getResources().getBoolean(R.bool.diagnostic_cold_wake)) {
+            var prefs = getSharedPreferences("native_search", MODE_PRIVATE);
+            Button mode = new Button(this);
+            mode.setAllCaps(false);
+            Runnable showMode = () -> mode.setText("Next Alexa call · " +
+                    (prefs.getBoolean("warm_a", true) ? "A · Warm Luna + native updates" : "Baseline · FastSearch"));
+            showMode.run();
+            mode.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Search for the next Alexa call")
+                    .setSingleChoiceItems(new String[]{"Baseline · Native FastSearch", "A · Warm Luna + native updates"},
+                            prefs.getBoolean("warm_a", true) ? 1 : 0, (dialog, which) -> {
+                                prefs.edit().putBoolean("warm_a", which == 1).apply();
+                                showMode.run();
+                                dialog.dismiss();
+                            }).show());
+            root.addView(mode);
+        }
         Button history=new Button(this);
         history.setText("View reasoning request log");
         history.setAllCaps(false);
