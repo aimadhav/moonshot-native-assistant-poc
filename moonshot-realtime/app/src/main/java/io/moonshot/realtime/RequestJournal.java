@@ -124,6 +124,7 @@ final class RequestJournal {
                 JSONObject meta=requested.remove(id);
                 if(meta==null)meta=json("startRpc",id);
                 if(!thread.isEmpty()){
+                    android.util.Log.i("MoonshotAlexa","THREAD_RPC id="+id+" thread="+thread);
                     meta.put("model",v.optString("model",meta.optString("requestedModel")))
                         .put("effort",v.optString("reasoningEffort",meta.optString("requestedEffort","unknown")));
                     threads.put(thread,meta);
@@ -157,6 +158,8 @@ final class RequestJournal {
                 JSONObject last=usage==null?null:usage.optJSONObject("last");
                 if(last==null)return null;
                 long input=last.optLong("inputTokens",-1), cached=last.optLong("cachedInputTokens",-1);
+                android.util.Log.i("MoonshotAlexa","CACHE_USAGE thread="+p.optString("threadId")+" turn="+p.optString("turnId")
+                        +" input="+input+" cached="+cached+" uncached="+(cached>=0&&input>=cached?input-cached:-1));
                 return json("thread",p.optString("threadId"),"turn",p.optString("turnId"),
                         "input",input,"cached",cached,"uncached",cached>=0&&input>=cached?input-cached:-1);
             });

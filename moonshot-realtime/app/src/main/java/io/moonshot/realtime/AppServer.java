@@ -22,6 +22,11 @@ final class AppServer implements AutoCloseable {
     private final Process process;
     final RequestJournal journal;
     private final BufferedWriter input;
+    private final AtomicInteger socketSequence=new AtomicInteger();
+    private static String timingId(JSONObject o,String key){
+        String id=o==null?"":o.optString(key,"");
+        return id.matches("[a-zA-Z0-9_.:-]{1,180}")?id:"";
+    }
     private final AtomicInteger nextId = new AtomicInteger();
     private final ConcurrentHashMap<Integer, CompletableFuture<JSONObject>> pending = new ConcurrentHashMap<>();
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
@@ -90,7 +95,18 @@ final class AppServer implements AutoCloseable {
                                 timing.accept("writeMs="+f.optLong("duration_ms",-1));
                             if (log.optString("target").equals("codex_api::responses_websocket_timing")) {
                                 timing.accept("ws warm="+f.optBoolean("warmup")+" reused="+f.optBoolean("connection_reused"));
-                                JSONObject metrics=new JSONObject(f.optString("payload","{}")).optJSONObject("timing_metrics");
+                                JSONObject payload=f.optJSONObject("payload");
+                                if(payload==null)try{payload=new JSONObject(f.optString("payload","{}"));}catch(Exception ignored){}
+                                JSONObject socket=json("localTimingId",socketSequence.incrementAndGet(),
+                                    "thread",timingId(f,"thread_id"),"turn",timingId(f,"turn_id"),
+                                    "warmup",f.optBoolean("warmup"),"reused",f.optBoolean("connection_reused"),
+                                    "requestStartMs",timingId(f,"request_start_ms"),
+                                    "requestId",timingId(f,"request_id").isEmpty()?timingId(payload,"request_id"):timingId(f,"request_id"),
+                                    "responseId",timingId(payload,"response_id"),
+                                    "previousResponseId",timingId(f,"previous_response_id"));
+                                journal.write("socket_timing",socket);
+                                timing.accept("SOCKET_IDS "+socket);
+                                JSONObject metrics=payload==null?null:payload.optJSONObject("timing_metrics");
                                 if (metrics!=null) {
                                     JSONObject safe=new JSONObject();
                                     for(String k:java.util.List.of("responses_duration_excl_engine_and_client_tool_time_ms",
